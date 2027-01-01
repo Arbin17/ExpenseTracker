@@ -91,7 +91,7 @@ class ExpenseForm(forms.ModelForm):
         
         if group:
             # Get all group members including the creator
-            all_members = group.get_all_members()
+            all_members = self.instance.eligible_members() if self.instance.pk else group.get_all_members()
             
             # Set the queryset for excluded_members to only include group members
             self.fields['excluded_members'].queryset = User.objects.filter(id__in=[member.id for member in all_members])
@@ -103,6 +103,19 @@ class ExpenseForm(forms.ModelForm):
                 choices.append((member.id, display_name))
             
             self.fields['excluded_members'].choices = choices
+
+    def clean_amount(self):
+        amount = self.cleaned_data['amount']
+        if amount <= 0:
+            raise forms.ValidationError("Enter a positive amount.")
+        return amount
+
+    def clean_excluded_members(self):
+        excluded = self.cleaned_data['excluded_members']
+        if excluded.count() >= self.fields['excluded_members'].queryset.count():
+            raise forms.ValidationError("Include at least one roommate in the split.")
+        return excluded
+
 
 class RoommateGroupForm(forms.ModelForm):
     class Meta:

@@ -10,7 +10,33 @@
                 </h2>
                 <p class="text-center text-muted mb-4">Group: <strong>{{ group.name }}</strong></p>
                 
-                <!-- Add Roommate Form -->
+                <section class="mb-4 border-bottom pb-3">
+                    <h5>Invite by link</h5>
+                    <p>Anyone with the link can join and see group expenses. New roommates only split bills added after they join.</p>
+                    {% if invite_url %}
+                    <div class="input-group">
+                        <input class="form-control" readonly id="invite" aria-label="Invitation link" value="{{ invite_url }}">
+                        <button class="btn btn-primary" id="copy" type="button">Copy link</button>
+                    </div>
+                    <small class="text-muted">Expires {{ expires|date:"M j, Y H:i T" }}</small>
+                    <script>
+                    document.getElementById('copy').onclick = async function () {
+                        const field = document.getElementById('invite');
+                        try {
+                            await navigator.clipboard.writeText(field.value);
+                            this.textContent = 'Copied!';
+                        } catch {
+                            field.select();
+                            this.textContent = 'Copy selected text';
+                        }
+                    };
+                    </script>
+                    {% endif %}
+                    <form method="post" action="{% url 'renew_invite' group.id %}" class="mt-2">
+                        {% csrf_token %}
+                        <button class="btn btn-outline-primary">{% if invite_url %}Replace and disable old link{% else %}Create 7-day invite link{% endif %}</button>
+                    </form>
+                </section>
                 <form method="post">
                     {% csrf_token %}
                     <div class="mb-3">

@@ -13,40 +13,67 @@ from datetime import datetime, timedelta
 from .models import RoommateGroup, RoommateGroupMember, Expense
 from .forms import CustomUserCreationForm, ExpenseForm, RoommateGroupForm, AddRoommateForm
 
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+from django.db import transaction
+from .models import GroupInvite
+
+
+def after_auth(request):
+    token = request.session.pop('pending_invite', None)
+    if token:
+        return redirect('join_group', token=token)
+    return redirect('dashboard')
+
+
 def register_user(request):
-    form= SignUpForm()
-    if request.method == "POST":
-        form = SignUpForm(request.POST)
-        if form.is_valid():
-            form.save()
-            username = form.cleaned_data["username"]
-            password = form.cleaned_data["password1"]
-            user = authenticate(username=username, password=password)
-            login(request, user)
-            return redirect('login')
-    else:
-        messages.error(
-                request,
-                "",
-            )
-        return render(request,'expenses/register.html',{'form':form})
+    form = SignUpForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid():
+        login(request, form.save())
+        return after_auth(request)
+    return render(request, 'expenses/register.html', {'form': form})
+
 
 def login_user(request):
-    if request.method=="POST":
-        username = request.POST['username']
-        password =request.POST['password']
-        user =  authenticate(request,username=username,password=password)
+    if request.method == 'POST':
+        user = authenticate(request, username=request.POST.get('username'), password=request.POST.get('password'))
         if user is not None:
-            login(request,user)
-            return redirect('dashboard')
-        else:
-            messages.success(request,("Something went wrong...."))
-            return redirect('login')
-    else:
-        return render(request,'expenses/login.html',{})
+            login(request, user)
+            return after_auth(request)
+        messages.error(request, "Check your username and password.")
+    return render(request, 'expenses/login.html')
 
 
-    return render(request,'expenses/login.html',{})
+@login_required
+@require_POST
+@transaction.atomic
+def renew_invite(request, group_id):
+    group = get_object_or_404(RoommateGroup.objects.select_for_update(), pk=group_id, created_by=request.user)
+    GroupInvite.objects.filter(group=group).delete()
+    GroupInvite.objects.create(group=group)
+    return redirect('add_roommate', group_id=group.pk)
+
+
+@transaction.atomic
+def join_group(request, token):
+    invite = GroupInvite.objects.select_for_update().filter(
+        token=token, created_at__gt=timezone.now() - timedelta(days=7)
+    ).first()
+    if not invite:
+        return render(request, 'expenses/join_group.html', status=410)
+    if not request.user.is_authenticated:
+        request.session['pending_invite'] = str(token)
+        return redirect('login')
+    group = invite.group
+    if group.created_by_id == request.user.pk or group.members.filter(user=request.user).exists():
+        messages.info(request, "You already belong to this group.")
+        return redirect('dashboard')
+    if request.method == 'POST':
+        RoommateGroupMember.objects.get_or_create(group=group, user=request.user)
+        messages.success(request, f"You joined {group.name}.")
+        return redirect('dashboard')
+    return render(request, 'expenses/join_group.html', {'group': group})
+
 
 def logout_user(request):
     logout(request)
@@ -126,7 +153,7 @@ def create_group(request):
             group.created_by = request.user
             group.save()
             messages.success(request, f"Group '{group.name}' created successfully!")
-            return redirect('dashboard')
+            return redirect('add_roommate', group_id=group.pk)
     else:
         form = RoommateGroupForm()
     
@@ -146,7 +173,7 @@ def add_roommate(request, group_id):
             username = form.cleaned_data['username']
             try:
                 user = User.objects.get(username=username)
-                if RoommateGroupMember.objects.filter(group=group, user=user).exists():
+                if user == group.created_by or group.members.filter(user=user).exists():
                     messages.warning(request, f"{username} is already in this group.")
                 else:
                     RoommateGroupMember.objects.create(group=group, user=user)
@@ -157,8 +184,18 @@ def add_roommate(request, group_id):
     else:
         form = AddRoommateForm()
     
-    return render(request, 'expenses/add_roommate.html', {'form': form, 'group': group})
+    invite = GroupInvite.objects.filter(group=group, created_at__gt=timezone.now() - timedelta(days=7)).first()
+    context = {'form': form, 'group': group}
+    if invite:
+        context['invite_url'] = request.build_absolute_uri(reverse('join_group', args=[invite.token]))
+        context['expires'] = invite.created_at + timedelta(days=7)
+    return render(request, 'expenses/add_roommate.html', context)
+
+
+
 @login_required
+@require_POST
+@transaction.atomic
 def remove_roommate(request, group_id, user_id):
     group = get_object_or_404(RoommateGroup, id=group_id)
 
@@ -169,6 +206,7 @@ def remove_roommate(request, group_id, user_id):
     try:
         user_to_remove = User.objects.get(id=user_id)
         membership = RoommateGroupMember.objects.get(group=group, user=user_to_remove)
+        GroupInvite.objects.filter(group=group).delete()
         membership.delete()
         messages.success(request, f"{user_to_remove.username} has been removed from the group.")
     except User.DoesNotExist:
@@ -279,18 +317,18 @@ def edit_expense(request, expense_id):
     expense = get_object_or_404(Expense, id=expense_id)
     
     # Check if user can edit this expense (must be the person who paid or group creator)
-    if not (expense.paid_by == request.user or expense.group.created_by == request.user):
+    if not ((expense.paid_by == request.user and expense.group.members.filter(user=request.user).exists()) or expense.group.created_by == request.user):
         messages.error(request, "You can only edit expenses you created or if you're the group creator.")
         return redirect('dashboard')
     
     if request.method == 'POST':
-        form = ExpenseForm(request.POST, instance=expense)
+        form = ExpenseForm(request.POST, instance=expense, group=expense.group)
         if form.is_valid():
             form.save()
             messages.success(request, "Expense updated successfully!")
             return redirect('monthly_summary', group_id=expense.group.id)
     else:
-        form = ExpenseForm(instance=expense)
+        form = ExpenseForm(instance=expense, group=expense.group)
     
     return render(request, 'expenses/edit_expense.html', {
         'form': form, 
@@ -303,7 +341,7 @@ def delete_expense(request, expense_id):
     expense = get_object_or_404(Expense, id=expense_id)
     
     # Check if user can delete this expense (must be the person who paid or group creator)
-    if not (expense.paid_by == request.user or expense.group.created_by == request.user):
+    if not ((expense.paid_by == request.user and expense.group.members.filter(user=request.user).exists()) or expense.group.created_by == request.user):
         messages.error(request, "You can only delete expenses you created or if you're the group creator.")
         return redirect('dashboard')
     
@@ -330,10 +368,10 @@ def expense_detail(request, expense_id):
         return redirect('dashboard')
     
     # Check if user can edit this expense
-    can_edit = (expense.paid_by == request.user or expense.group.created_by == request.user)
+    can_edit = ((expense.paid_by == request.user and expense.group.members.filter(user=request.user).exists()) or expense.group.created_by == request.user)
     
     # Calculate split information
-    total_members = expense.group.members.count() + 1  # +1 for group creator
+    total_members = len(expense.get_participating_members())
     cost_per_person = expense.amount / total_members if total_members > 0 else 0
     
     return render(request, 'expenses/expense_detail.html', {

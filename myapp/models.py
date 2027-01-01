@@ -1,4 +1,5 @@
 # expenses/models.py
+import uuid
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
@@ -14,8 +15,14 @@ class RoommateGroup(models.Model):
     def get_all_members(self):
         """Get all members including the creator"""
         members = [self.created_by]
-        members.extend([member.user for member in self.members.all()])
+        members.extend(m.user for m in self.members.all() if m.user_id != self.created_by_id)
         return members
+
+class GroupInvite(models.Model):
+    group = models.OneToOneField(RoommateGroup, on_delete=models.CASCADE)
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
 
 class RoommateGroupMember(models.Model):
     group = models.ForeignKey(RoommateGroup, on_delete=models.CASCADE, related_name='members')
@@ -58,9 +65,13 @@ class Expense(models.Model):
     def __str__(self):
         return f"{self.title} - ${self.amount} by {self.paid_by.username}"
     
+    def eligible_members(self):
+        memberships = self.group.members.filter(joined_at__lte=self.date_added).select_related('user')
+        return [self.group.created_by] + [m.user for m in memberships if m.user_id != self.group.created_by_id]
+
     def get_participating_members(self):
         """Get list of members who should split this expense"""
-        all_members = self.group.get_all_members()
+        all_members = self.eligible_members()
         excluded_members_list = list(self.excluded_members.all())
         participating_members = [member for member in all_members if member not in excluded_members_list]
         return participating_members

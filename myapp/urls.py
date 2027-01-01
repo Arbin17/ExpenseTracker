@@ -3,6 +3,8 @@ from django.contrib.auth import views as auth_views
 from . import views
 
 urlpatterns = [
+    path('join/<uuid:token>/', views.join_group, name='join_group'),
+    path('group/<int:group_id>/invite/', views.renew_invite, name='renew_invite'),
     path('', views.dashboard, name='dashboard'),
     path('register/', views.register_user, name='register'),
     path('login/',views.login_user,name='login'),

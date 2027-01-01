@@ -64,16 +64,14 @@
                         <div class="split-info-card p-4 border rounded mt-3">
                             <h5><i class="fas fa-calculator me-2"></i>Split Information</h5>
                             <hr>
-                            {% with total_members=expense.group.members.count|add:1 %}
                             <div class="detail-row mb-2">
-                                <strong>Total Members:</strong>
+                                <strong>People splitting this bill:</strong>
                                 <span>{{ total_members }}</span>
                             </div>
                             <div class="detail-row mb-2">
                                 <strong>Cost per person:</strong>
                                 <span class="text-primary">Rs{{ cost_per_person|floatformat:2 }}</span>
                             </div>
-                            {% endwith %}
                         </div>
                     </div>
                 </div>

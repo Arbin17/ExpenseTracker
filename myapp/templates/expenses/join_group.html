@@ -1,0 +1,18 @@
+{% extends 'expenses/base.html' %}
+{% block content %}
+<div class="card mx-auto p-4 mt-4" style="max-width: 30rem">
+    {% if group %}
+    <h2>Join {{ group.name }}?</h2>
+    <p>{{ group.created_by.username }} invited you to share expenses. You’ll see past bills and split new ones by default.</p>
+    <form method="post">
+        {% csrf_token %}
+        <button class="btn btn-primary">Join as {{ user.username }}</button>
+        <a href="{% url 'dashboard' %}" class="btn btn-link">Cancel</a>
+    </form>
+    {% else %}
+    <h2>Invite unavailable</h2>
+    <p>This link expired or was replaced. Ask the group owner for a new one.</p>
+    <a href="{% url 'dashboard' %}">Return home</a>
+    {% endif %}
+</div>
+{% endblock %}
